@@ -429,7 +429,22 @@ namespace FullscreenEditMetadata
                 return false;
             }
 
-            return !(element is ScrollViewer) && !(element is Window);
+            return IsInteractive(element);
+        }
+
+        /// <summary>
+        /// Plain containers are focusable in WPF but do nothing when focused: the highlight should skip them.
+        /// </summary>
+        private static bool IsInteractive(UIElement element)
+        {
+            var type = element.GetType();
+            if (element is Window || element is ScrollViewer || element is Label || element is ToolTip || element is GroupBox)
+            {
+                return false;
+            }
+
+            return type != typeof(ContentControl) && type != typeof(UserControl) && type != typeof(ItemsControl)
+                && type != typeof(HeaderedContentControl) && type != typeof(Control) && type != typeof(Frame);
         }
 
         private static UIElement FindFirstFocusable(DependencyObject root)
@@ -499,18 +514,47 @@ namespace FullscreenEditMetadata
         {
             var before = Keyboard.FocusedElement;
             bool moved = false;
-            var next = focused.PredictFocus(direction) as UIElement;
-            if (next != null && IsFocusTarget(next))
+
+            // Look further in the same direction past elements that can't be used.
+            DependencyObject from = focused;
+            for (int i = 0; i < 12 && !moved; i++)
             {
-                FocusElement(next);
-                moved = !ReferenceEquals(before, Keyboard.FocusedElement);
+                var candidate = from is UIElement ? ((UIElement)from).PredictFocus(direction) : null;
+                var next = candidate as UIElement;
+                if (next == null || ReferenceEquals(next, from))
+                {
+                    break;
+                }
+
+                if (IsFocusTarget(next) && IsOurs(next))
+                {
+                    FocusElement(next);
+                    moved = !ReferenceEquals(before, Keyboard.FocusedElement);
+                    break;
+                }
+
+                from = next;
             }
 
             if (!moved && (direction == FocusNavigationDirection.Up || direction == FocusNavigationDirection.Down))
             {
                 // Nothing in that direction: fall back to tab order so the whole window stays reachable.
                 var request = new TraversalRequest(direction == FocusNavigationDirection.Down ? FocusNavigationDirection.Next : FocusNavigationDirection.Previous);
-                focused.MoveFocus(request);
+                for (int i = 0; i < 12; i++)
+                {
+                    var current = Keyboard.FocusedElement as UIElement;
+                    if (current == null || !current.MoveFocus(request))
+                    {
+                        break;
+                    }
+
+                    var landed = Keyboard.FocusedElement as UIElement;
+                    if (landed == null || ReferenceEquals(landed, current) || (IsFocusTarget(landed) && IsOurs(landed)))
+                    {
+                        break;
+                    }
+                }
+
                 moved = !ReferenceEquals(before, Keyboard.FocusedElement);
             }
 
@@ -684,16 +728,38 @@ namespace FullscreenEditMetadata
             {
                 if (button.IsEnabled)
                 {
-                    buttonOnClick.Invoke(button, null);
-                    LastAction = "click " + Describe(button);
-                    // A button may open a menu or dropdown: move the highlight into it.
-                    button.Dispatcher.BeginInvoke(new Action(() => FocusPopupAfter(popupsBefore)), DispatcherPriority.Input);
+                    ClickButton(button, popupsBefore);
                 }
 
                 return;
             }
 
             LastAction = "nothing to activate on " + Describe(focused);
+        }
+
+        /// <summary>
+        /// Clicks the button like a mouse would, then moves the highlight into any menu or dropdown it opened.
+        /// </summary>
+        private static void ClickButton(ButtonBase button, List<DependencyObject> popupsBefore)
+        {
+            buttonOnClick.Invoke(button, null);
+            LastAction = "click " + Describe(button);
+            button.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                // Buttons like "Download Metadata..." open their menu on mouse-up, which a click doesn't raise.
+                var menu = button.ContextMenu;
+                if (menu != null && !menu.IsOpen && button.IsVisible)
+                {
+                    menu.PlacementTarget = button;
+                    menu.Placement = PlacementMode.Top;
+                    menu.IsOpen = true;
+                    LastAction += ", open menu";
+                    button.Dispatcher.BeginInvoke(new Action(() => FocusPopupAfter(popupsBefore)), DispatcherPriority.Input);
+                    return;
+                }
+
+                FocusPopupAfter(popupsBefore);
+            }), DispatcherPriority.Input);
         }
 
         private static void FocusComboItem(ComboBox combo)
@@ -917,7 +983,10 @@ namespace FullscreenEditMetadata
                     continue;
                 }
 
-                var first = FindFirstFocusable(root);
+                // Start on the list in the popup (menu entries, picker checkboxes) rather than on its search box.
+                var first = FindDescendants<UIElement>(root).FirstOrDefault(a =>
+                        (a is MenuItem || a is CheckBox || a is ListBoxItem) && IsFocusTarget(a))
+                    ?? FindFirstFocusable(root);
                 if (first != null)
                 {
                     FocusElement(first);
@@ -1028,9 +1097,7 @@ namespace FullscreenEditMetadata
             CloseOpenPopup(focused);
             var before = GetOpenPopupRoots();
             FocusElement(button);
-            buttonOnClick.Invoke(button, null);
-            button.Dispatcher.BeginInvoke(new Action(() => FocusPopupAfter(before)), DispatcherPriority.Input);
-            LastAction = "click " + name;
+            ClickButton(button, before);
         }
 
         private static void EditSearch(FrameworkElement focused)
