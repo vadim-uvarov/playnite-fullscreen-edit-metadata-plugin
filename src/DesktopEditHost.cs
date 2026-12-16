@@ -68,6 +68,10 @@ namespace FullscreenEditMetadata
             // plugins such as IGDB need them. Give every plugin's API desktop versions of those while the editor is open.
             var dialogs = new EditorDialogs(app.Dialogs, new DesktopDialogs());
             var swapped = SwapPluginDialogs(app, dialogs);
+#if DEV
+            DevInput.EnsureStarted();
+#endif
+            ControllerNavigator.Begin(app.Dialogs);
             try
             {
                 var model = new GameEditViewModel(
@@ -82,6 +86,7 @@ namespace FullscreenEditMetadata
             }
             finally
             {
+                ControllerNavigator.End();
                 RestorePluginDialogs(swapped);
                 activeDialogs--;
                 appDictionaries.Remove(loadedTheme);
