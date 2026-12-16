@@ -68,7 +68,9 @@ namespace FullscreenEditMetadata
             }
 
             InputManager.Current.PreProcessInput += OnPreProcessInput;
-            showHighlight = false;
+            // Show the highlight from the start (the editor is usually opened with the controller);
+            // a mouse click hides it until the next button press.
+            showHighlight = true;
             foreach (Window window in Application.Current.Windows)
             {
                 HookWindow(window);
@@ -449,38 +451,12 @@ namespace FullscreenEditMetadata
                 && type != typeof(HeaderedContentControl) && type != typeof(Control) && type != typeof(Frame);
         }
 
+        /// <summary>
+        /// The first usable element in document order (top of the layout first, as a reader would go).
+        /// </summary>
         private static UIElement FindFirstFocusable(DependencyObject root)
         {
-            var queue = new Queue<DependencyObject>();
-            queue.Enqueue(root);
-            while (queue.Count > 0)
-            {
-                var current = queue.Dequeue();
-                var element = current as UIElement;
-                if (element != null && !ReferenceEquals(current, root))
-                {
-                    if (!element.IsVisible)
-                    {
-                        continue;
-                    }
-
-                    if (IsFocusTarget(element))
-                    {
-                        return element;
-                    }
-                }
-
-                if (current is Visual)
-                {
-                    int count = VisualTreeHelper.GetChildrenCount(current);
-                    for (int i = 0; i < count; i++)
-                    {
-                        queue.Enqueue(VisualTreeHelper.GetChild(current, i));
-                    }
-                }
-            }
-
-            return null;
+            return FindDescendants<UIElement>(root).FirstOrDefault(IsFocusTarget);
         }
 
         private static void EnsureFocusIn(Window window)
@@ -575,8 +551,9 @@ namespace FullscreenEditMetadata
             {
                 var candidate = from is UIElement ? ((UIElement)from).PredictFocus(direction) : null;
                 var next = candidate as UIElement;
-                if (next == null || ReferenceEquals(next, from))
+                if (next == null || ReferenceEquals(next, from) || !IsInDirection(focused, next, direction))
                 {
+                    // WPF sometimes wraps around or picks something behind: leave it to the position search below.
                     break;
                 }
 
@@ -647,29 +624,7 @@ namespace FullscreenEditMetadata
                 }
             }
 
-            // At the edge of a list with nothing beyond it, stay put rather than jump around in tab order.
-            if (!moved && fromList == null && (direction == FocusNavigationDirection.Up || direction == FocusNavigationDirection.Down))
-            {
-                // Nothing in that direction: fall back to tab order so the whole window stays reachable.
-                var request = new TraversalRequest(direction == FocusNavigationDirection.Down ? FocusNavigationDirection.Next : FocusNavigationDirection.Previous);
-                for (int i = 0; i < 12; i++)
-                {
-                    var current = Keyboard.FocusedElement as UIElement;
-                    if (current == null || !current.MoveFocus(request))
-                    {
-                        break;
-                    }
-
-                    var landed = Keyboard.FocusedElement as UIElement;
-                    if (landed == null || ReferenceEquals(landed, current) || (IsFocusTarget(landed) && IsOurs(landed)))
-                    {
-                        break;
-                    }
-                }
-
-                moved = !ReferenceEquals(before, Keyboard.FocusedElement);
-            }
-
+            // Nothing in that direction: stay put (at a window or list edge).
             var now = Keyboard.FocusedElement as FrameworkElement;
             if (now != null && !IsOurs(now) && focused.IsVisible)
             {
@@ -773,6 +728,38 @@ namespace FullscreenEditMetadata
             }
 
             return best;
+        }
+
+        /// <summary>
+        /// Whether the target lies in the given direction from the element (by their centers; different trees count as yes).
+        /// </summary>
+        private static bool IsInDirection(UIElement from, UIElement to, FocusNavigationDirection direction)
+        {
+            var root = GetVisualRoot(from) as Visual;
+            if (root == null || !ReferenceEquals(GetVisualRoot(to), root))
+            {
+                return true;
+            }
+
+            try
+            {
+                var a = from.TransformToAncestor(root).TransformBounds(new Rect(from.RenderSize));
+                var b = to.TransformToAncestor(root).TransformBounds(new Rect(to.RenderSize));
+                var ca = new Point(a.Left + a.Width / 2, a.Top + a.Height / 2);
+                var cb = new Point(b.Left + b.Width / 2, b.Top + b.Height / 2);
+                switch (direction)
+                {
+                    case FocusNavigationDirection.Up: return cb.Y < ca.Y - 1;
+                    case FocusNavigationDirection.Down: return cb.Y > ca.Y + 1;
+                    case FocusNavigationDirection.Left: return cb.X < ca.X - 1;
+                    case FocusNavigationDirection.Right: return cb.X > ca.X + 1;
+                }
+            }
+            catch (InvalidOperationException)
+            {
+            }
+
+            return true;
         }
 
         private static double Gap(double start1, double end1, double start2, double end2)
@@ -1434,14 +1421,30 @@ namespace FullscreenEditMetadata
         {
             var window = Window.GetWindow(focused);
             var button = window != null ? FindConfirmButton(window) : null;
-            if (button == null || !button.IsEnabled)
+            if (button == null)
             {
                 LastAction = "no confirm button";
                 return;
             }
 
             CloseOpenPopup(focused);
-            buttonOnClick.Invoke(button, null);
+
+            // On an item of a pick-one list, Start means "this one": select it before confirming.
+            var item = focused as ListBoxItem;
+            var list = item != null ? ItemsControl.ItemsControlFromItemContainer(item) as ListBox : null;
+            if (list != null && list.SelectionMode == SelectionMode.Single && !item.IsSelected)
+            {
+                list.SelectedItem = list.ItemContainerGenerator.ItemFromContainer(item);
+                CommandManager.InvalidateRequerySuggested();
+            }
+
+            button.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (button.IsEnabled && button.IsVisible)
+                {
+                    buttonOnClick.Invoke(button, null);
+                }
+            }), DispatcherPriority.ApplicationIdle);
             LastAction = "confirm " + Describe(button);
         }
 
