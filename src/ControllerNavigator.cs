@@ -609,7 +609,46 @@ namespace FullscreenEditMetadata
                 from = next;
             }
 
-            if (!moved && (direction == FocusNavigationDirection.Up || direction == FocusNavigationDirection.Down))
+            if (!moved)
+            {
+                // WPF found nothing (it often can't in grids and wrap panels): search by position ourselves.
+                // Inside a list, look at the list's items first.
+                UIElement target = null;
+                if (item != null && fromList != null)
+                {
+                    var host = GetItemsHost(item);
+                    if (host != null)
+                    {
+                        target = FindNearest(item, direction, host.Children.OfType<UIElement>().Where(a => IsFocusTarget(a)));
+                    }
+                }
+
+                if (target == null)
+                {
+                    var root = GetVisualRoot(focused);
+                    target = FindNearest(focused, direction, FindDescendants<UIElement>(root).Where(a => IsFocusTarget(a) && !(a is ListBoxItem && fromList != null && ReferenceEquals(ItemsControl.ItemsControlFromItemContainer(a), fromList))));
+                }
+
+                if (target != null && IsOurs(target))
+                {
+                    var targetItem = target as ListBoxItem;
+                    var targetList = targetItem != null ? ItemsControl.ItemsControlFromItemContainer(targetItem) : null;
+                    if (targetList != null && !ReferenceEquals(targetList, fromList) && GetStackOrientation(targetItem) != null)
+                    {
+                        var selector = targetList as Selector;
+                        FocusItemAt(targetList, selector != null && selector.SelectedIndex >= 0 ? selector.SelectedIndex : 0);
+                    }
+                    else
+                    {
+                        FocusElement(target);
+                    }
+
+                    moved = !ReferenceEquals(before, Keyboard.FocusedElement);
+                }
+            }
+
+            // At the edge of a list with nothing beyond it, stay put rather than jump around in tab order.
+            if (!moved && fromList == null && (direction == FocusNavigationDirection.Up || direction == FocusNavigationDirection.Down))
             {
                 // Nothing in that direction: fall back to tab order so the whole window stays reachable.
                 var request = new TraversalRequest(direction == FocusNavigationDirection.Down ? FocusNavigationDirection.Next : FocusNavigationDirection.Previous);
@@ -647,9 +686,135 @@ namespace FullscreenEditMetadata
             LastAction = "move " + direction + (moved ? "" : " (no target)");
         }
 
+        /// <summary>
+        /// The candidate nearest to the element in the given direction, preferring ones in line with it.
+        /// </summary>
+        private static UIElement FindNearest(UIElement from, FocusNavigationDirection direction, IEnumerable<UIElement> candidates)
+        {
+            var root = GetVisualRoot(from) as Visual;
+            if (root == null)
+            {
+                return null;
+            }
+
+            Rect origin;
+            try
+            {
+                origin = from.TransformToAncestor(root).TransformBounds(new Rect(from.RenderSize));
+            }
+            catch (InvalidOperationException)
+            {
+                return null;
+            }
+
+            UIElement best = null;
+            double bestScore = double.MaxValue;
+            foreach (var candidate in candidates)
+            {
+                if (ReferenceEquals(candidate, from) || candidate.RenderSize.Width < 1 || candidate.RenderSize.Height < 1)
+                {
+                    continue;
+                }
+
+                Rect rect;
+                try
+                {
+                    if (!ReferenceEquals(GetVisualRoot(candidate), root))
+                    {
+                        continue;
+                    }
+
+                    rect = candidate.TransformToAncestor(root).TransformBounds(new Rect(candidate.RenderSize));
+                }
+                catch (InvalidOperationException)
+                {
+                    continue;
+                }
+
+                // Skip the element's own parts and containers.
+                if (rect.Contains(origin) || origin.Contains(rect))
+                {
+                    continue;
+                }
+
+                double along, across;
+                switch (direction)
+                {
+                    case FocusNavigationDirection.Right:
+                        along = rect.Left - origin.Right;
+                        across = Gap(rect.Top, rect.Bottom, origin.Top, origin.Bottom);
+                        break;
+                    case FocusNavigationDirection.Left:
+                        along = origin.Left - rect.Right;
+                        across = Gap(rect.Top, rect.Bottom, origin.Top, origin.Bottom);
+                        break;
+                    case FocusNavigationDirection.Down:
+                        along = rect.Top - origin.Bottom;
+                        across = Gap(rect.Left, rect.Right, origin.Left, origin.Right);
+                        break;
+                    default:
+                        along = origin.Top - rect.Bottom;
+                        across = Gap(rect.Left, rect.Right, origin.Left, origin.Right);
+                        break;
+                }
+
+                // Must lie beyond the element's edge (a few pixels of overlap allowed).
+                if (along < -4)
+                {
+                    continue;
+                }
+
+                double score = Math.Max(along, 0) + across * 3;
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    best = candidate;
+                }
+            }
+
+            return best;
+        }
+
+        private static double Gap(double start1, double end1, double start2, double end2)
+        {
+            if (end1 < start2)
+            {
+                return start2 - end1;
+            }
+
+            if (end2 < start1)
+            {
+                return start1 - end2;
+            }
+
+            return 0;
+        }
+
+        private static Panel GetItemsHost(ListBoxItem item)
+        {
+            DependencyObject current = VisualTreeHelper.GetParent(item);
+            while (current != null)
+            {
+                var panel = current as Panel;
+                if (panel != null && panel.IsItemsHost)
+                {
+                    return panel;
+                }
+
+                if (current is ItemsControl)
+                {
+                    return null;
+                }
+
+                current = VisualTreeHelper.GetParent(current);
+            }
+
+            return null;
+        }
+
         private static Orientation? GetStackOrientation(ListBoxItem item)
         {
-            var parent = VisualTreeHelper.GetParent(item);
+            var parent = GetItemsHost(item);
             var virtualizing = parent as VirtualizingStackPanel;
             if (virtualizing != null)
             {
@@ -1375,6 +1540,15 @@ namespace FullscreenEditMetadata
             {
                 var dc = fe.DataContext.ToString();
                 text += " [" + (dc.Length > 40 ? dc.Substring(0, 40) : dc) + "]";
+            }
+
+            var listItem = fe as ListBoxItem;
+            if (listItem != null)
+            {
+                var list = ItemsControl.ItemsControlFromItemContainer(listItem);
+                var host = GetItemsHost(listItem);
+                text += " #" + (list == null ? -1 : list.ItemContainerGenerator.IndexFromContainer(listItem))
+                    + " in " + (host == null ? "?" : host.GetType().Name);
             }
 
             return text;
