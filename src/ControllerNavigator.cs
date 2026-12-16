@@ -188,6 +188,8 @@ namespace FullscreenEditMetadata
                 try
                 {
                     HandleButton(button, GetActiveWindow());
+                    // Real input makes buttons re-check whether they're enabled; these actions come from code.
+                    CommandManager.InvalidateRequerySuggested();
                 }
                 catch (Exception ex)
                 {
@@ -490,6 +492,36 @@ namespace FullscreenEditMetadata
                 return;
             }
 
+            // Start where the keyboard's Tab key would: the window's first tab stop that can be used.
+            try
+            {
+                window.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+                for (int i = 0; i < 12; i++)
+                {
+                    var current = Keyboard.FocusedElement as UIElement;
+                    if (current == null || current is Window || (IsFocusTarget(current) && IsOurs(current)))
+                    {
+                        break;
+                    }
+
+                    if (!current.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next)))
+                    {
+                        break;
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                logger.Warn(e, "Failed to move focus to the first element.");
+            }
+
+            var now = Keyboard.FocusedElement as UIElement;
+            if (now != null && !(now is Window) && IsFocusTarget(now) && IsOurs(now))
+            {
+                FocusElement(now);
+                return;
+            }
+
             var first = FindFirstFocusable(window);
             if (first != null)
             {
@@ -515,14 +547,55 @@ namespace FullscreenEditMetadata
             var before = Keyboard.FocusedElement;
             bool moved = false;
 
-            // Look further in the same direction past elements that can't be used.
+            // In a list stacked in the direction of travel, go item by item (WPF's spatial search is unreliable
+            // in long virtualized lists); past either end, leave the list.
+            ItemsControl fromList = null;
             DependencyObject from = focused;
+            var item = focused as ListBoxItem;
+            if (item != null)
+            {
+                fromList = ItemsControl.ItemsControlFromItemContainer(item);
+                if (fromList != null && IsAlong(GetStackOrientation(item), direction))
+                {
+                    int index = fromList.ItemContainerGenerator.IndexFromContainer(item);
+                    int target = index + (direction == FocusNavigationDirection.Up || direction == FocusNavigationDirection.Left ? -1 : 1);
+                    if (index >= 0 && target >= 0 && target < fromList.Items.Count)
+                    {
+                        FocusItemAt(fromList, target);
+                        LastAction = "move " + direction + " in list";
+                        return;
+                    }
+
+                    from = fromList;
+                }
+            }
+
+            // Look further in the same direction past elements that can't be used.
             for (int i = 0; i < 12 && !moved; i++)
             {
                 var candidate = from is UIElement ? ((UIElement)from).PredictFocus(direction) : null;
                 var next = candidate as UIElement;
                 if (next == null || ReferenceEquals(next, from))
                 {
+                    break;
+                }
+
+                var nextItem = next as ListBoxItem;
+                var nextList = nextItem != null ? ItemsControl.ItemsControlFromItemContainer(nextItem) : null;
+                if (nextList != null && ReferenceEquals(nextList, fromList))
+                {
+                    // Still inside the list being left.
+                    from = next;
+                    continue;
+                }
+
+                if (nextList != null && GetStackOrientation(nextItem) != null && IsOurs(next))
+                {
+                    // Entering a list: start at its selected item, or its first one.
+                    var selector = nextList as Selector;
+                    int start = selector != null && selector.SelectedIndex >= 0 ? selector.SelectedIndex : 0;
+                    FocusItemAt(nextList, start);
+                    moved = !ReferenceEquals(before, Keyboard.FocusedElement);
                     break;
                 }
 
@@ -572,6 +645,71 @@ namespace FullscreenEditMetadata
             }
 
             LastAction = "move " + direction + (moved ? "" : " (no target)");
+        }
+
+        private static Orientation? GetStackOrientation(ListBoxItem item)
+        {
+            var parent = VisualTreeHelper.GetParent(item);
+            var virtualizing = parent as VirtualizingStackPanel;
+            if (virtualizing != null)
+            {
+                return virtualizing.Orientation;
+            }
+
+            var stack = parent as StackPanel;
+            if (stack != null)
+            {
+                return stack.Orientation;
+            }
+
+            return null;
+        }
+
+        private static bool IsAlong(Orientation? orientation, FocusNavigationDirection direction)
+        {
+            if (orientation == Orientation.Vertical)
+            {
+                return direction == FocusNavigationDirection.Up || direction == FocusNavigationDirection.Down;
+            }
+
+            if (orientation == Orientation.Horizontal)
+            {
+                return direction == FocusNavigationDirection.Left || direction == FocusNavigationDirection.Right;
+            }
+
+            return false;
+        }
+
+        private static void FocusItemAt(ItemsControl list, int index)
+        {
+            if (index < 0 || index >= list.Items.Count)
+            {
+                return;
+            }
+
+            var listBox = list as ListBox;
+            if (listBox != null)
+            {
+                listBox.ScrollIntoView(list.Items[index]);
+            }
+
+            list.UpdateLayout();
+            var container = list.ItemContainerGenerator.ContainerFromIndex(index) as UIElement;
+            if (container == null)
+            {
+                // Virtualized and not generated yet: let layout catch up.
+                list.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    var late = list.ItemContainerGenerator.ContainerFromIndex(index) as UIElement;
+                    if (late != null)
+                    {
+                        FocusElement(late);
+                    }
+                }), DispatcherPriority.Loaded);
+                return;
+            }
+
+            FocusElement(container);
         }
 
         private static void OnGotFocus(object sender, KeyboardFocusChangedEventArgs e)
@@ -796,25 +934,26 @@ namespace FullscreenEditMetadata
             {
                 list.SelectedItem = list.ItemContainerGenerator.ItemFromContainer(item);
                 FocusElement(item);
+                // Buttons re-check their commands only after input; selecting from code needs a nudge.
+                CommandManager.InvalidateRequerySuggested();
+                LastAction = "select list item";
+
                 // In a pick-one dialog (game search, image choice), choosing an item is the whole point: confirm it.
-                if (window != null && !(window is Playnite.DesktopApp.Windows.GameEditWindow))
+                if (window is Playnite.DesktopApp.Windows.ItemSelectionWithSearchWindow || window is Playnite.DesktopApp.Windows.ImageSelectionWindow)
                 {
-                    var ok = FindDefaultButton(window);
-                    if (ok != null && ok.IsEnabled)
+                    var ok = FindConfirmButton(window);
+                    if (ok != null)
                     {
                         ok.Dispatcher.BeginInvoke(new Action(() =>
                         {
-                            if (ok.IsEnabled)
+                            if (ok.IsEnabled && ok.IsVisible)
                             {
                                 buttonOnClick.Invoke(ok, null);
                             }
-                        }), DispatcherPriority.Input);
+                        }), DispatcherPriority.ApplicationIdle);
                         LastAction = "choose list item and confirm";
-                        return;
                     }
                 }
-
-                LastAction = "select list item";
             }
             else
             {
@@ -1129,10 +1268,10 @@ namespace FullscreenEditMetadata
         private static void ConfirmWindow(FrameworkElement focused)
         {
             var window = Window.GetWindow(focused);
-            var button = window != null ? FindDefaultButton(window) : null;
+            var button = window != null ? FindConfirmButton(window) : null;
             if (button == null || !button.IsEnabled)
             {
-                LastAction = "no default button";
+                LastAction = "no confirm button";
                 return;
             }
 
@@ -1141,9 +1280,19 @@ namespace FullscreenEditMetadata
             LastAction = "confirm " + Describe(button);
         }
 
-        private static Button FindDefaultButton(Window window)
+        /// <summary>
+        /// The window's default button, or Playnite's usual OK/Save button (named ButtonOK in its dialogs).
+        /// </summary>
+        private static ButtonBase FindConfirmButton(Window window)
         {
-            return FindDescendants<Button>(window).FirstOrDefault(a => a.IsDefault && a.IsVisible);
+            var button = FindDescendants<Button>(window).FirstOrDefault(a => a.IsDefault && a.IsVisible);
+            if (button != null)
+            {
+                return button;
+            }
+
+            var named = window.FindName("ButtonOK") as ButtonBase;
+            return named != null && named.IsVisible ? named : null;
         }
 
         private static void SendKey(Key key)
