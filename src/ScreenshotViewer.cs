@@ -42,7 +42,9 @@ namespace FullscreenEditMetadata
 
             installed = true;
             InputManager.Current.PreProcessInput += OnPreProcessInput;
-            EventManager.RegisterClassHandler(typeof(ListBoxItem), Control.MouseDoubleClickEvent, new MouseButtonEventHandler(OnThumbnailDoubleClick));
+            // Fullscreen handles mouse clicks on list items itself, so Control.MouseDoubleClick never arrives;
+            // the tunnelling PreviewMouseLeftButtonDown (with ClickCount 2) comes first and always does.
+            EventManager.RegisterClassHandler(typeof(ListBoxItem), UIElement.PreviewMouseLeftButtonDownEvent, new MouseButtonEventHandler(OnThumbnailDoubleClick), true);
             EventManager.RegisterClassHandler(typeof(ListBoxItem), UIElement.PreviewKeyDownEvent, new KeyEventHandler(OnThumbnailKeyDown));
 #if DEV
             DevInput.EnsureStarted();
@@ -97,10 +99,11 @@ namespace FullscreenEditMetadata
         private static void OnThumbnailDoubleClick(object sender, MouseButtonEventArgs e)
         {
             var item = sender as ListBoxItem;
-            if (viewer == null && item != null && IsScreenshotItem(item))
+            if (e.ClickCount == 2 && viewer == null && item != null && IsScreenshotItem(item))
             {
                 e.Handled = true;
-                Open(item);
+                // Open after the click has been processed, so the second mouse-up doesn't land in the new window.
+                item.Dispatcher.BeginInvoke(new Action(() => Open(item)), DispatcherPriority.Input);
             }
         }
 

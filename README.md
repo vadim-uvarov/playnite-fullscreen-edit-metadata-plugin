@@ -2,9 +2,21 @@
 
 Adds **Edit game metadata...** to Playnite fullscreen mode (game menu → Extensions).
 It opens Playnite's desktop "Edit Game Details" dialog, styled with your desktop theme,
-so you can download metadata for a game from fullscreen.
+so you can download metadata for a game from fullscreen. It also adds a full-screen viewer for
+game screenshots (see below).
 
-Built for Playnite 10.67 (x86, .NET Framework 4.6.2).
+Built for Playnite 10.67 (x86, .NET Framework 4.6.2). It uses some of Playnite's internal code,
+so a future Playnite version may break it.
+
+## Install
+
+1. Download the `.pext` file from the [latest release](../../releases/latest).
+2. Open it with Playnite: double-click it, or, if Windows doesn't know the file type, run
+   `"%LOCALAPPDATA%\Playnite\Playnite.FullscreenApp.exe" --installext "<path to the .pext>"`.
+3. Confirm the install prompt and let Playnite restart.
+
+The screenshot viewer needs the Screenshot Utilities add-on and a theme that shows its screenshots,
+such as [Default + Screenshots](https://github.com/vadim-uvarov/playnite-default-screenshots-fullscreen-theme).
 
 ## Controller
 
@@ -68,7 +80,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 Close Playnite before installing (it locks the DLLs), then start it again.
-To uninstall, delete `%APPDATA%\Playnite\Extensions\FullscreenEditMetadata`.
+To uninstall, delete `%APPDATA%\Playnite\Extensions\FullscreenEditMetadata_4f3c2a7e`.
 
 ## License
 
