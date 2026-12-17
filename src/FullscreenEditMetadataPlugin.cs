@@ -23,6 +23,26 @@ namespace FullscreenEditMetadata
             Properties = new GenericPluginProperties { HasSettings = false };
         }
 
+        public override void OnApplicationStarted(Playnite.SDK.Events.OnApplicationStartedEventArgs args)
+        {
+            if (PlayniteApi.ApplicationInfo.Mode != ApplicationMode.Fullscreen)
+            {
+                return;
+            }
+
+            try
+            {
+                // Full-screen screenshot viewer: A on a screenshot thumbnail opens it.
+                GetHostType().Assembly.GetType("FullscreenEditMetadata.ScreenshotViewer", true)
+                    .GetMethod("Install", BindingFlags.Public | BindingFlags.Static)
+                    .Invoke(null, null);
+            }
+            catch (Exception e)
+            {
+                logger.Error(e, "Failed to set up the screenshot viewer.");
+            }
+        }
+
         public override IEnumerable<GameMenuItem> GetGameMenuItems(GetGameMenuItemsArgs args)
         {
             if (PlayniteApi.ApplicationInfo.Mode != ApplicationMode.Fullscreen || args.Games == null || args.Games.Count != 1)

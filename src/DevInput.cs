@@ -124,7 +124,8 @@ namespace FullscreenEditMetadata
                 return "window=" + (active == null ? "none" : active.GetType().Name + " '" + active.Title + "'")
                     + "; focus=" + ControllerNavigator.Describe(Keyboard.FocusedElement)
                     + "; ours=" + (Keyboard.FocusedElement is DependencyObject && ControllerNavigator.IsOurs((DependencyObject)Keyboard.FocusedElement))
-                    + "; last=" + ControllerNavigator.LastAction;
+                    + "; last=" + ControllerNavigator.LastAction
+                    + "; viewer=" + ScreenshotViewer.State;
             }));
         }
     }
