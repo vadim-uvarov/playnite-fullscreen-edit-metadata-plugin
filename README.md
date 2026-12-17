@@ -69,3 +69,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 Close Playnite before installing (it locks the DLLs), then start it again.
 To uninstall, delete `%APPDATA%\Playnite\Extensions\FullscreenEditMetadata`.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Playnite is not included; the extension builds against the Playnite
+assemblies of your installation.
