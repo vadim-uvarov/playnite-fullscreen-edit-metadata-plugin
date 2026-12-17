@@ -32,11 +32,25 @@ How it works: fullscreen Playnite raises every controller press as a WPF key eve
 windows, `ControllerNavigator` swallows the fake arrow keys (they'd change dropdown values) and turns
 the controller events into focus movement and actions.
 
+## Full-screen screenshots
+
+In game details, press **A** on a screenshot thumbnail (Screenshot Utilities strip) to view it full screen.
+
+| Input | Action |
+|---|---|
+| D-pad / left stick Left/Right, LB/RB, LT/RT | Previous / next screenshot (wraps around) |
+| A, B, Back | Close; the strip stays on the screenshot you were viewing |
+| Keyboard | Left/Right, Page Up/Down, Home/End; Esc or Enter closes |
+| Mouse | Double-click a thumbnail to open; wheel switches; click the left/right edge to switch, elsewhere to close |
+
+Any list item whose data has a `DisplayPath` property counts as a thumbnail, so it works with any
+theme that shows Screenshot Utilities' screenshots. Neighbouring screenshots are preloaded in the background.
+
 ## Testing
 
 `build.ps1 -Dev` builds a test version with `DevInput`: it accepts simulated controller buttons
-(`A`, `DPadDown`, ..., `state`) on the local named pipe `FullscreenEditMetadata.Dev` once the editor
-has been opened, and feeds them through Playnite's own controller code. Don't ship the `-Dev` build.
+(`A`, `DPadDown`, ..., `state`) on the local named pipe `FullscreenEditMetadata.Dev` from startup,
+and feeds them through Playnite's own controller code. Don't ship the `-Dev` build.
 
 ## Layout
 
